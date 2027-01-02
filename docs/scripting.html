@@ -515,6 +515,12 @@ CallExtraction() :: s
 CallAirDrop() :: s
 ToggleDay() :: s
 AddDifficulty(name) :: s
+SetGlobalAttribute(name, value, mode) -> boolean :: Changes a UKAttributeSet_Global attribute while hosting. mode is "mul" (default), "add", or "set" (override). nil value restores that attribute; nil name restores all. :: s
+	-- Beginner loot with Nightmare x8 zombie spawns
+	SetGlobalAttribute("AmmoSpawnAmountMultiplier", 1, "set")
+	SetGlobalAttribute("WeaponSpawnAmountMultiplier", 1, "set")
+	SetGlobalAttribute("ZombieSpawnRateModifier", 8, "mul")
+GetGlobalAttributes() -> table :: Returns the live UKAttributeSet_Global attributes as { [name] = { base, current, vanilla } }. :: s
 SetMemory(name, on) :: Sets one of the flags that quests wait for. :: s
 PlaySubtitle(name)
 SetDamageScale(who, scale) :: Scales the damage "zombies" or "players" take. :: s

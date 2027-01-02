@@ -1232,6 +1232,73 @@ AddCommand("y", function() Log(`over {two:Fail()} {two.state}`) end))");
         Check(out == std::vector<std::string>{"nil"}, "a reload starts it afresh");
         e.Unload();
     }
+    {  // global attribute API forwarding and server-only guard
+        for (auto& f : fs::directory_iterator(dir))
+            if (f.path().extension() == ".luau") fs::remove(f);
+        std::vector<std::string> seen;
+        auto old = e.host.engine;
+        e.host.engine = [&](const std::string& what, int, const std::string& name,
+                            const std::vector<Value>& a) -> Value {
+            std::string entry = what + ":" + name;
+            for (const auto& v : a) {
+                entry += "|";
+                if (v.Number())
+                    entry += std::to_string(int(v.n));
+                else if (v.kind == Value::Text)
+                    entry += v.s;
+                else if (v.kind == Value::Null)
+                    entry += "nil";
+            }
+            seen.push_back(entry);
+            if (what == "global_get") {
+                Value row;
+                row.kind = Value::Table;
+                row.keys = {"base", "current", "vanilla"};
+                row.list = {Value{Value::Float, 1.6}, Value{Value::Float, 12.8}, Value{Value::Float, 1.6}};
+                Value tbl;
+                tbl.kind = Value::Table;
+                tbl.keys = {"ZombieSpawnRateModifier"};
+                tbl.list = {row};
+                return tbl;
+            }
+            Value yes;
+            yes.kind = Value::Bool;
+            yes.n = 1;
+            return yes;
+        };
+        put("global.luau", R"(
+AddCommand("g", function()
+    local ok1 = SetGlobalAttribute("ZombieSpawnRateModifier", 8, "mul")
+    local ok2 = SetGlobalAttribute("AmmoSpawnAmountMultiplier", 1, "set")
+    local ok3 = SetGlobalAttribute("AmmoSpawnAmountMultiplier", nil)
+    local ok4 = SetGlobalAttribute(nil)
+    local attrs = GetGlobalAttributes()
+    local z = attrs.ZombieSpawnRateModifier
+    Log(`g:{ok1}:{ok2}:{ok3}:{ok4}:{z.base}:{z.current}:{z.vanilla}`)
+end)
+)");
+        log.clear();
+        load();
+        e.Command(1, "!g");
+        Check(has(log, "g:true:true:true:true:1.6:12.8:1.6"), "global attrs: server forwards and reads table");
+        Check(seen.size() == 5 && seen[0] == "global_set:ZombieSpawnRateModifier|8|mul" &&
+                  seen[1] == "global_set:AmmoSpawnAmountMultiplier|1|set" &&
+                  seen[2] == "global_set:AmmoSpawnAmountMultiplier|nil|nil" && seen[3] == "global_set:" &&
+                  seen[4] == "global_get:",
+              "global attrs: exact bridge arguments forwarded");
+        e.Unload();
+
+        Engine ce;
+        ce.host = e.host;
+        ce.host.client = true;
+        ce.host.kick = nullptr;
+        log.clear();
+        ce.Load({{"client", dir, dir / "cdata"}});
+        ce.Command(1, "!g");
+        Check(has(log, "only for server scripts"), "global attrs: client scripts refused");
+        ce.Unload();
+        e.host.engine = old;
+    }
     printf("script: %d failures\n", fails);
     return fails != 0;
 }

@@ -87,6 +87,7 @@ constexpr Slot HealthEffect{0x8fcf330, 0x2b8, 0xc8ab00}, HealthCurrent{0x8fcf330
     HealthBase{0x8fcf330, 0x2d8, 0x5b25290};
 constexpr Slot StaminaEffect{0x8fdf268, 0x2b8, 0xc8ab00}, StaminaCurrent{0x8fdf268, 0x2c8, 0x5b25e50},
     StaminaBase{0x8fdf268, 0x2d8, 0x5b255d0};
+constexpr Slot GlobalCurrent{0x8fcef48, 0x2c8, 0x5b25700}, GlobalBase{0x8fcef48, 0x2d8, 0x1191c90};
 constexpr int AttributeProperty = 0x10, PropertyOffset = 0x44, EffectMagnitude = 0x3c;
 constexpr uint32_t CheatManagerClass = 0x5cc4b90, SetCanBeDamaged = 0x37ef440, AssetManager = 0x5dd8950,
                    ItemTypes = 0x5dd8df0, ConsoleManager = 0xa5f0368;

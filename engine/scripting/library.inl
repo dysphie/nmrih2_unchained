@@ -704,6 +704,21 @@ end
 function AddDifficulty(name)
     return host("GiveDifficultyModifier", name)
 end
+function SetGlobalAttribute(name, value, mode)
+    if not N.kick then
+        error("SetGlobalAttribute: only for server scripts", 0)
+    end
+    if name == nil then
+        return engine("global_set", 0, "") == true
+    end
+    return engine("global_set", 0, tostring(name), value, mode) == true
+end
+function GetGlobalAttributes()
+    if not N.kick then
+        error("GetGlobalAttributes: only for server scripts", 0)
+    end
+    return engine("global_get", 0, "") or {}
+end
 function SetMemory(name, on)
     return host(if on == false then "ForgetGlobalMemory" else "RegisterGlobalMemory", name)
 end

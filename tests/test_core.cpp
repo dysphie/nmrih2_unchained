@@ -502,7 +502,7 @@ int wmain(int argc, wchar_t** argv) {
                     &off::HintConstruct, &off::SendChat,        &off::DeployClicked, &off::ClearClicked,
                     &off::WeaponTrace,   &off::MeleeTraceBegin, &off::ItemEffect,    &off::HealthEffect,
                     &off::HealthCurrent, &off::HealthBase,      &off::StaminaEffect, &off::StaminaCurrent,
-                    &off::StaminaBase,   &off::LoadPackage})
+                    &off::StaminaBase,   &off::GlobalCurrent,   &off::GlobalBase,    &off::LoadPackage})
         SlotAt(*s);
     Stub(off::CalcVelocity.expected, (void*)FakeCalc);
     Stub(off::ControlledCharacterMove.expected, (void*)FakeMove);
@@ -512,6 +512,11 @@ int wmain(int argc, wchar_t** argv) {
     Stub(off::WorldFromContext, (void*)FakeWorld);
     Stub(off::WeaponTrace.expected, (void*)FakeMove);
     Stub(off::MeleeTraceBegin.expected, (void*)FakeMove);
+    Stub(off::GlobalCurrent.expected,
+         (void*)+[](void*, const void*, float* v) {
+             if (v) *v = std::clamp(*v, 0.01f, 2.0f);
+         });
+    Stub(off::GlobalBase.expected, (void*)fake::Nop);
     Stub(off::SendChat.expected, (void*)FakeSend);
     Stub(off::FNameCtor, (void*)FakeName);
     Stub(off::OpenLevel, (void*)FakeOpen);
@@ -1347,6 +1352,134 @@ int wmain(int argc, wchar_t** argv) {
             chat(L"!noclip");
             SetEnabled(*cons, false);
             Check(damageOn && hurt(set) == 10, "switched off, nothing is left");
+            {  // UKAttributeSet_Global reflection hook & Luau API (Option B)
+                static void* prevEvent = vt[off::VtProcessEvent / 8];
+                static std::wstring nameBuf;
+                vt[off::VtProcessEvent / 8] = (void*)+[](void*, void*, void* p) {
+                    if (!p) return;
+                    const uint64_t n = At<uint64_t>(p, 0);
+                    if (n >= 1 && n <= g_names.size()) {
+                        const std::string& s = g_names[size_t(n) - 1];
+                        nameBuf.assign(s.begin(), s.end());
+                        At<Arr>(p, 8) = {nameBuf.data(), int(nameBuf.size()) + 1, int(nameBuf.capacity()) + 1};
+                    }
+                };
+                static char itemsBuf[0x18 * 4];
+                static char* chunksBuf[1]{itemsBuf};
+                memset(itemsBuf, 0, sizeof itemsBuf);
+                auto makeName = [](const char* s) {
+                    uint64_t n = 0;
+                    FakeName(&n, s, 1);
+                    return n;
+                };
+                static char structClass[0x80], dataStruct[0x80], globalClass[0x80], propClass[0x80];
+                static char propThreat[0x80], propSpawn[0x80], propAmmo[0x80];
+                static char attrObj[0x40], globalSet[0x300], freshSet[0x300];
+                memset(structClass, 0, sizeof structClass);
+                memset(dataStruct, 0, sizeof dataStruct);
+                memset(globalClass, 0, sizeof globalClass);
+                memset(propClass, 0, sizeof propClass);
+                memset(propThreat, 0, sizeof propThreat);
+                memset(propSpawn, 0, sizeof propSpawn);
+                memset(propAmmo, 0, sizeof propAmmo);
+                memset(globalSet, 0, sizeof globalSet);
+                memset(freshSet, 0, sizeof freshSet);
+                At<uint64_t>(propClass, 0) = makeName("StructProperty");
+                At<uint64_t>(dataStruct, off::ObjectName) = makeName("GameplayAttributeData");
+                auto initProp = [&](char* pr, const char* nm, int offVal, void* next) {
+                    At<void*>(pr, 8) = propClass;
+                    At<void*>(pr, off::PropertyNext) = next;
+                    At<uint64_t>(pr, off::PropertyName) = makeName(nm);
+                    At<int>(pr, off::PropertyOffset) = offVal;
+                    At<void*>(pr, off::PropertyStruct) = dataStruct;
+                };
+                initProp(propAmmo, "AmmoSpawnAmountMultiplier", 0x1c8, nullptr);
+                initProp(propSpawn, "ZombieSpawnRateModifier", 0x088, propAmmo);
+                initProp(propThreat, "GreenMaxThreatLevelModifier", 0x048, propSpawn);
+                At<void*>(globalClass, off::StructProperties) = propThreat;
+                auto initSet = [&](char* s, int idx) {
+                    At<void*>(s, 0) = g_fakeBase + off::GlobalCurrent.vtable;
+                    At<int>(s, off::ObjectIndex) = idx;
+                    At<void*>(s, off::ObjectClass) = globalClass;
+                    At<float>(s, 0x048 + 8) = 2.0f;
+                    At<float>(s, 0x048 + 12) = 2.0f;
+                    At<float>(s, 0x088 + 8) = 1.6f;
+                    At<float>(s, 0x088 + 12) = 1.6f;
+                    At<float>(s, 0x1c8 + 8) = 0.5f;
+                    At<float>(s, 0x1c8 + 12) = 0.5f;
+                    At<void*>(itemsBuf + size_t(idx) * 0x18, 0) = s;
+                    At<int>(itemsBuf + size_t(idx) * 0x18, off::ObjectSerial) = idx;
+                };
+                initSet(globalSet, 1);
+                At<char**>(g_fakeBase, off::ObjectChunks) = chunksBuf;
+                At<int>(g_fakeBase, off::ObjectCount) = 2;
+                auto callCur = [&](void* s, void* pr, float v) {
+                    At<void*>(attrObj, off::AttributeProperty) = pr;
+                    (*reinterpret_cast<void (**)(void*, const void*, float*)>(g_fakeBase + off::GlobalCurrent.vtable +
+                                                                              off::GlobalCurrent.offset))(s, attrObj,
+                                                                                                          &v);
+                    At<float>(s, At<int>(pr, off::PropertyOffset) + 12) = v;
+                    return v;
+                };
+                auto callBase = [&](void* s, void* pr, float v) {
+                    At<void*>(attrObj, off::AttributeProperty) = pr;
+                    (*reinterpret_cast<void (**)(void*, const void*, float*)>(g_fakeBase + off::GlobalBase.vtable +
+                                                                              off::GlobalBase.offset))(s, attrObj, &v);
+                    At<float>(s, At<int>(pr, off::PropertyOffset) + 8) = v;
+                };
+                auto nearF = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
+
+                bridge::runLua(L"SetGlobalAttribute('AmmoSpawnAmountMultiplier', 1, 'set')");
+                bridge::runLua(L"SetGlobalAttribute('ZombieSpawnRateModifier', 8, 'mul')");
+                bridge::runLua(L"SetGlobalAttribute('GreenMaxThreatLevelModifier', 3, 'add')");
+                Check(nearF(At<float>(globalSet, 0x1c8 + 12), 1.0f) && nearF(At<float>(globalSet, 0x1c8 + 8), 0.5f),
+                      "global api: set overrides CurrentValue without touching BaseValue");
+                Check(nearF(At<float>(globalSet, 0x088 + 12), 12.8f) && nearF(At<float>(globalSet, 0x088 + 8), 1.6f),
+                      "global api: mul bypasses vanilla upper clamp");
+                Check(nearF(At<float>(globalSet, 0x048 + 12), 5.0f), "global api: add adjusts CurrentValue");
+
+                bridge::runLua(L"SetGlobalAttribute('ZombieSpawnRateModifier', 4, 'mul')");
+                Check(nearF(At<float>(globalSet, 0x088 + 12), 6.4f), "global api: repeated update has no drift");
+                bridge::runLua(L"SetGlobalAttribute('ZombieSpawnRateModifier', 8, 'mul')");
+                Check(nearF(At<float>(globalSet, 0x088 + 12), 12.8f), "global api: update back to 8x gives 12.8");
+
+                Check(nearF(callCur(globalSet, propSpawn, 1.8f), 14.4f),
+                      "global api: mid-match hook intercepts CurrentValue");
+
+                initSet(freshSet, 2);
+                At<int>(g_fakeBase, off::ObjectCount) = 3;
+                callBase(freshSet, propSpawn, 1.6f);
+                callCur(freshSet, propSpawn, 1.6f);
+                Check(nearF(At<float>(freshSet, 0x1c8 + 12), 1.0f) && nearF(At<float>(freshSet, 0x048 + 12), 5.0f),
+                      "global api: hkBase firing first still applies untouched attributes");
+
+                bridge::runLua(
+                    L"local a = GetGlobalAttributes(); "
+                    L"local z = a.ZombieSpawnRateModifier; "
+                    L"local ok = z and math.abs(z.base - 1.6) < 0.01 and math.abs(z.current - 14.4) < 0.01 and "
+                    L"math.abs(z.vanilla - 1.8) < 0.01; "
+                    L"Share('test.global', ok and 'ok' or 'bad')");
+                Check(ApiShared("test.global") && std::string(ApiShared("test.global")) == "ok",
+                      "global api: GetGlobalAttributes returns base/current/vanilla");
+                bridge::runLua(L"Share('test.global', nil)");
+
+                bridge::runLua(L"SetGlobalAttribute('AmmoSpawnAmountMultiplier', nil)");
+                Check(nearF(At<float>(globalSet, 0x1c8 + 12), 0.5f) &&
+                          nearF(At<float>(globalSet, 0x088 + 12), 14.4f),
+                      "global api: nil value restores single attribute");
+
+                g_session.on = true;
+                Check(nearF(callCur(globalSet, propSpawn, 1.5f), 1.5f), "global api: joined client is untouched");
+                g_session.on = false;
+
+                bridge::runLua(L"SetGlobalAttribute()");
+                Check(nearF(At<float>(globalSet, 0x088 + 12), 1.5f) && nearF(At<float>(globalSet, 0x048 + 12), 2.0f),
+                      "global api: nil name restores all attributes");
+
+                vt[off::VtProcessEvent / 8] = prevEvent;
+                At<char**>(g_fakeBase, off::ObjectChunks) = nullptr;
+                At<int>(g_fakeBase, off::ObjectCount) = 0;
+            }
             memcpy(vt, before, sizeof vt);
             At<void*>(owner, 0) = oldVt;
             At<void*>(owner, off::RootComponent) = nullptr;

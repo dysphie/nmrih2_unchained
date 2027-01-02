@@ -60,6 +60,7 @@ static bool Listed(int id) {
 #include "items.inl"
 #include "extra.inl"
 #include "reflect.inl"
+#include "global.inl"
 #include "../models/models.inl"
 
 static void AfterMove(void* m, float dt) { models::Frame(m, dt); }
@@ -167,6 +168,7 @@ static void Clear(int side) {
     if (!side) {
         for (auto& n : std::exchange(g_natives, {})) g_api->add_native(g_self, n.c_str(), nullptr);
         Thaw();
+        global::Reset();
     }
     g_moves[side] = {};
     Undress(side);
@@ -445,6 +447,7 @@ bool Load(const UnchainedApi* api, void* self) {
     for (int side : {0, 1})
         (side ? g_client : g_engine).host.engine = [side](const std::string& what, int id, const std::string& name,
                                                           const std::vector<script::Value>& a) {
+            if (what == "global_set" || what == "global_get") return global::Ask(side, what, name, a);
             return side || g_host ? reflect::Ask(side, what, id, name, a) : script::Value{};
         };
     g_engine.host.text = g_client.host.text = Text;
@@ -479,6 +482,7 @@ bool Load(const UnchainedApi* api, void* self) {
     Hooks();
     ItemHooks();
     ExtraHooks();
+    global::Hooks();
     return true;
 }
 
@@ -505,6 +509,7 @@ bool Event(int event, intptr_t arg) {
             g_jumpHeld = g_fell = nullptr;
             g_boxes.clear();
             reflect::Forget();
+            global::Forget();
             g_later.clear();
             g_shots.clear();
             g_mail.clear();
@@ -541,6 +546,7 @@ bool Event(int event, intptr_t arg) {
             g_stale = false;
             Reload();
             Frame();
+            if (g_host) global::Sync();
             if (!g_change.empty()) {
                 const std::string m = g_change;
                 g_change.clear();
