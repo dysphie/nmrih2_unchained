@@ -324,6 +324,34 @@ static double Above(double v, double step) {
     return v + step * 0.001;
 }  // it rounds down to a step: 0.6 would become 0.5
 
+static bool IsA(void* o, uint64_t cls) {
+    int depth = 32;
+    for (void* c = At<void*>(o, off::ObjectClass); c && depth--; c = At<void*>(c, off::StructSuper))
+        if (native::NameOf(c) == cls) return true;
+    return false;
+}
+
+// W_Option_Slider_C's inner USlider leaves MouseUsesStep=false, so mouse drags interpolate per pixel.
+// Enable MouseUsesStep and sync the mapped StepSize to the live Slate SSlider so dragging steps natively.
+static void EnableMouseStep(void* optionWidget, double min, double max, double step) {
+    if (!optionWidget || step <= 0 || max <= min) return;
+    const uint64_t sliderCls = N("Slider");
+    void* slider = native::Each([&](void* o, char*) {
+        return !(At<int>(o, off::ObjectFlags) & 0x10) && IsA(o, sliderCls) && native::Inside(o, optionWidget, 6);
+    });
+    if (!slider) return;
+    const int minOff = Field(slider, "MinValue"), maxOff = Field(slider, "MaxValue");
+    const int stepOff = Field(slider, "StepSize"), mouseOff = Field(slider, "MouseUsesStep");
+    if (!minOff || !maxOff || !stepOff || !mouseOff) return;
+    const float sMin = At<float>(slider, minOff), sMax = At<float>(slider, maxOff);
+    const float mapped = (sMax > sMin) ? float(step * (double(sMax) - double(sMin)) / (max - min)) : float(step);
+    if (mapped <= 0.f) return;
+    At<uint8_t>(slider, mouseOff) = 1;
+    At<float>(slider, stepOff) = mapped;
+    At<void (*)(void*)>(At<void*>(slider, 0), off::VtSynchronizeProperties)(slider);
+    Ask(slider, "SetStepSize", mapped);
+}
+
 constexpr float kFrom = 788, kRight = 84;  // from the list to the edge of the page
 
 static float Room() {
@@ -974,6 +1002,7 @@ static void TickMods() {
                     Digits(o.w, t.step);
                     Say(o.w, "SetSuffix", L"");
                     Ask(o.w, "SetValue", Above(t.value, t.step));
+                    EnableMouseStep(o.w, t.min, t.max, t.step);
                 }
                 o.shown = o.isBool ? t.value : Ask(o.w, "GetValue").get<double>(0);
                 continue;
@@ -981,7 +1010,9 @@ static void TickMods() {
             const double v =
                 o.isBool ? double(Ask(o.w, "IsChecked").get<bool>(0)) : Ask(o.w, "GetValue").get<double>(0);
             if (std::abs(v - o.shown) > t.step * 0.01) {
-                const double to = o.isBool || t.step <= 0 ? v : t.min + std::round((v - t.min) / t.step) * t.step;
+                const double to = o.isBool || t.step <= 0
+                                      ? v
+                                      : std::clamp(t.min + std::round((v - t.min) / t.step) * t.step, t.min, t.max);
                 o.shown = v;
                 if (std::abs(to - t.value) > t.step * 0.01) {
                     WriteSetting(*m, t, to);

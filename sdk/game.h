@@ -190,7 +190,8 @@ constexpr int ConsoleInput = 0x78, ConsoleSuggestions = 0x108, EngineConsoleClas
               VtFindCommand = 0xc8;
 constexpr int LobbyMaps = 0x5d8, LobbyChoice = 0x510 /* null while the widget is closed */, MapTitle = 0x60,
               PreferenceText = 0x398, PreferenceShown = 0x3d0;  // UKOptionsMenuWidget_PrivateLobbies: the maps on offer
-constexpr int RootWidget = 0x30 /* UWidgetTree */, WidgetSlot = 0x30 /* UWidget */;
+constexpr int RootWidget = 0x30 /* UWidgetTree */, WidgetSlot = 0x30 /* UWidget */,
+              VtSynchronizeProperties = 0x2e8 /* UWidget::SynchronizeProperties */;
 
 // A match. The game state of a world, and in it the players, how far it is and what the early ones left.
 constexpr int WorldMatch = 0x1b0, MatchPlayers = 0x2d8, MatchState = 0x318, MatchPool = 0x428;
